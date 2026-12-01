@@ -343,7 +343,7 @@ const CAMPOS_ENDERECO = {
 // existe (mesmo e-mail ou CPF/CNPJ), completando o que estiver vazio, ou cria
 // a conta com os dados do pedido e a senha padrão. Assim, da próxima vez o
 // cliente aparece na busca e os dados são preenchidos sozinhos.
-const garantirClienteCadastrado = async (dados, transaction, { showroom = false } = {}) => {
+export const garantirClienteCadastrado = async (dados, transaction, { showroom = false } = {}) => {
   const emailInformado = /^\S+@\S+\.\S+$/.test(dados.clienteEmail || "") ? dados.clienteEmail : null;
   const identificador = dados.documento || somenteDigitos(dados.clienteTelefone);
   if (!emailInformado && !identificador) return null;

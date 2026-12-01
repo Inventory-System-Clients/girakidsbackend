@@ -95,7 +95,7 @@ export const salvarVinculosCategorias = async (vinculos) => {
   return limpos;
 };
 
-const CORREIOS = { nome: "EMPRESA BRASILEIRA DE CORREIOS E TELEGRAFOS", cnpj: "34028316000103", endereco: "ST SBN QUADRA 1 BLOCO A, S/N, ASA NORTE", cidade: "BRASILIA", uf: "DF" };
+export const CORREIOS = { nome: "EMPRESA BRASILEIRA DE CORREIOS E TELEGRAFOS", cnpj: "34028316000103", endereco: "ST SBN QUADRA 1 BLOCO A, S/N, ASA NORTE", cidade: "BRASILIA", uf: "DF" };
 
 const FORMAS_CARTAO = new Set(["CREDITO_ONLINE", "CREDITO_LINK", "LINK_PAGAMENTO", "MAQUININHA"]);
 const FORMAS_A_VISTA = new Set(["PIX_ONLINE", "PIX_PRESENCIAL", "DEBITO_ONLINE", "DINHEIRO", "TRANSFERENCIA"]);
@@ -120,7 +120,7 @@ const campo = (v) => String(v ?? "").replace(/[|\r\n]+/g, " ").replace(/\s+/g, "
 const linha = (...campos) => `${campos.map(campo).join("|")}|`;
 const dec = (v, casas = 2) => Number(v || 0).toFixed(casas);
 
-const codigoIbge = async (cep) => {
+export const codigoIbge = async (cep) => {
   try {
     const dados = await (await fetch(`https://viacep.com.br/ws/${digitos(cep)}/json/`)).json();
     return dados.erro ? null : { ibge: dados.ibge, cidade: dados.localidade, uf: dados.uf };
@@ -567,9 +567,9 @@ export const montarTxt = (nota, emit) => {
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const AUTORIZADA = (n) => Number(n?.codigoStatus) === 100 && Boolean(n?.chaveAcessoNFe);
-const REJEITADA = (n) => Number(n?.codigoStatus) > 100 && !AUTORIZADA(n);
-const EXCLUIDA = (n) => /exclu/i.test(n?.status || "") || Number(n?.codigoStatus) === 0;
+export const AUTORIZADA = (n) => Number(n?.codigoStatus) === 100 && Boolean(n?.chaveAcessoNFe);
+export const REJEITADA = (n) => Number(n?.codigoStatus) > 100 && !AUTORIZADA(n);
+export const EXCLUIDA = (n) => /exclu/i.test(n?.status || "") || Number(n?.codigoStatus) === 0;
 
 // Notas que a NFeMail já tem para o pedido (sem as excluídas).
 export const notasDoPedidoNaNFeMail = async (numeroPedido) =>

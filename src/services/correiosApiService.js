@@ -358,7 +358,7 @@ const buscarCodigoObjeto = async (idPrePostagem) => {
   }
 };
 
-export const criarPostagemApi = async ({ destinatario, carga, servicoId, observacao, valorDeclarado }) => {
+export const criarPostagemApi = async ({ destinatario, carga, servicoId, observacao, valorDeclarado, itensDeclaracao = null }) => {
   const cargaValida = validarCarga({ ...carga, cep: destinatario.cep });
   const obrigatorios = { nome: "nome do destinatário", logradouro: "logradouro", numero: "número", bairro: "bairro", cidade: "cidade", uf: "UF" };
   for (const [campo, rotulo] of Object.entries(obrigatorios)) {
@@ -398,9 +398,15 @@ export const criarPostagemApi = async ({ destinatario, carga, servicoId, observa
     cienteObjetoNaoProibido: "1",
     modalidadePagamento: "2",
     observacao: semAcento(observacao, 50),
-    itensDeclaracaoConteudo: [
-      { conteudo: CONTEUDO_PADRAO, quantidade: "1", valor: (Number(valorDeclarado) > 0 ? Number(valorDeclarado) : 1).toFixed(2) },
-    ],
+    // Declaração de conteúdo: itens informados (nota avulsa) ou um item
+    // padrão "BRINQUEDOS" com o valor do pedido.
+    itensDeclaracaoConteudo: Array.isArray(itensDeclaracao) && itensDeclaracao.length
+      ? itensDeclaracao.slice(0, 20).map((item) => ({
+          conteudo: semAcento(item.conteudo, 60) || CONTEUDO_PADRAO,
+          quantidade: String(Math.max(1, Math.round(Number(item.quantidade) || 1))),
+          valor: (Number(item.valor) > 0 ? Number(item.valor) : 1).toFixed(2),
+        }))
+      : [{ conteudo: CONTEUDO_PADRAO, quantidade: "1", valor: (Number(valorDeclarado) > 0 ? Number(valorDeclarado) : 1).toFixed(2) }],
   };
 
   const prePostagem = await requisitarJson("/prepostagem/v1/prepostagens", { method: "POST", corpo }, "Os Correios recusaram a pré-postagem");

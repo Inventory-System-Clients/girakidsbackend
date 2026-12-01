@@ -17,6 +17,7 @@ import CredencialPagamento from "./CredencialPagamento.js";
 import { WhatsappCampanha, WhatsappCampanhaEnvio, WhatsappMensagem, WhatsappOptOut, WhatsappPublico } from "./Whatsapp.js";
 import { PreRecebimento, PreRecebimentoItem, OrdemMontagem } from "./PreRecebimento.js";
 import Cheque from "./Cheque.js";
+import NotaAvulsa from "./NotaAvulsa.js";
 
 Produto.belongsTo(Parceiro, {
   foreignKey: "fornecedorPreferencialId",
@@ -80,4 +81,5 @@ export {
   WhatsappCampanhaEnvio,
   WhatsappPublico,
   Cheque,
+  NotaAvulsa,
 };

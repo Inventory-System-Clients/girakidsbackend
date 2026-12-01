@@ -22,6 +22,7 @@ import * as pagamentosConfig from "../controllers/pagamentoConfigController.js";
 import * as comercial from "../controllers/comercialController.js";
 import * as correios from "../controllers/correiosController.js";
 import * as nfeEmissao from "../controllers/nfeEmissaoController.js";
+import * as nfeAvulsa from "../controllers/nfeAvulsaController.js";
 import * as banners from "../controllers/bannerController.js";
 import * as custosExtras from "../controllers/custoExtraController.js";
 import * as giraldo from "../controllers/giraldoController.js";
@@ -135,6 +136,15 @@ router.get("/nfe/vinculos-categorias", autenticar, exigirPermissao("VENDAS", "FI
 router.put("/nfe/vinculos-categorias", autenticar, exigirPermissao("ADMIN"), registrarLog("VINCULOS_NFE", "Configuracao"), nfeEmissao.salvarVinculos);
 router.put("/nfe/produtos/:produtoId/vinculo", autenticar, exigirPermissao("VENDAS", "FINANCEIRO", "COMERCIAL"), registrarLog("VINCULO_NFE_PRODUTO", "Produto"), nfeEmissao.fixarVinculo);
 router.put("/nfe/valores/:codigo", autenticar, exigirPermissao("VENDAS", "FINANCEIRO", "COMERCIAL"), registrarLog("VALOR_MANUAL_NFE", "NFe"), nfeEmissao.valorManual);
+// NF-e avulsa (sem pedido) e, se quiser, etiqueta + declaração dos Correios.
+const nfeAv = [autenticar, exigirPermissao("VENDAS", "FINANCEIRO", "COMERCIAL")];
+router.get("/nfe/avulsas", ...nfeAv, nfeAvulsa.listar);
+router.post("/nfe/avulsas/previa", ...nfeAv, nfeAvulsa.previa);
+router.post("/nfe/avulsas/emitir", ...nfeAv, registrarLog("EMITIR_NFE_AVULSA", "NotaAvulsa"), nfeAvulsa.emitir);
+router.post("/nfe/avulsas/:id/danfe", ...nfeAv, nfeAvulsa.danfe);
+router.post("/nfe/avulsas/:id/correios/cotacao", ...nfeAv, nfeAvulsa.cotar);
+router.post("/nfe/avulsas/:id/correios/postagem", ...nfeAv, registrarLog("POSTAGEM_NFE_AVULSA", "NotaAvulsa"), nfeAvulsa.postar);
+router.get("/nfe/avulsas/:id/correios/pdfs", ...nfeAv, nfeAvulsa.pdfs);
 router.post("/pedidos/:id/nfe/previa", autenticar, exigirPermissao("VENDAS", "FINANCEIRO", "COMERCIAL"), nfeEmissao.previa);
 router.post("/pedidos/:id/nfe/danfe", autenticar, exigirPermissao("VENDAS", "FINANCEIRO", "COMERCIAL", "EXPEDICAO"), nfeEmissao.danfe);
 router.post("/pedidos/:id/nfe/emitir", autenticar, exigirPermissao("VENDAS", "FINANCEIRO", "COMERCIAL"), registrarLog("EMITIR_NFE", "Pedido"), nfeEmissao.emitir);
