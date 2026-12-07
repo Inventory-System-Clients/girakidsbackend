@@ -13,7 +13,7 @@ import {
 } from "../models/index.js";
 import { lerConfiguracao } from "../models/Configuracao.js";
 import { precoAtual } from "../models/Produto.js";
-import { cotarFrete } from "./freteService.js";
+import { cotarFrete, garantirPesoCorreios } from "./freteService.js";
 import { provedorAtivo, provedorMaquininha } from "./pagamentos/index.js";
 import { configPagamentos } from "./pagamentos/config.js";
 import {
@@ -494,6 +494,7 @@ export const criarPedido = async (corpo, usuario, tipo = "PEDIDO", { reabrirId =
     // que o navegador mandou.
     const itensFrete = itens.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade }));
     if (metodoEnvio === "PAC" || metodoEnvio === "SEDEX") {
+      garantirPesoCorreios(metodoEnvio, pesoTotalGramas);
       const { opcoes } = await cotarFrete({ cep: cliente.cep, uf: cliente.estado, itens: itensFrete, semBraspress: true });
       const opcao = opcoes.find((o) => o.metodo === metodoEnvio);
       if (!opcao?.disponivel) throw erroHttp(400, opcao?.motivo || "Frete indisponível.");

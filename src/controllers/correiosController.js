@@ -1,6 +1,6 @@
 import { Op } from "sequelize";
 import { CorreiosPostagem, Usuario, Pedido, PedidoItem } from "../models/index.js";
-import { resumirCarga, volumesSugeridos } from "../services/freteService.js";
+import { PESO_MAXIMO_CORREIOS_GRAMAS, garantirPesoCorreios, resumirCarga, volumesSugeridos } from "../services/freteService.js";
 import {
   baixarPdfsPostagemApi,
   cotarServicosApi,
@@ -46,6 +46,8 @@ const resumoPedido = (pedido) => ({
   metodoEnvio: pedido.metodoEnvio || "",
   metodoEnvioNome: METODOS_ENVIO[pedido.metodoEnvio] || pedido.metodoEnvio || "-",
   pesoGramas: Number(pedido.pesoTotalGramas || 0),
+  // Acima de 30 kg: não pode cotar nem postar pelos Correios.
+  acimaLimiteCorreios: Number(pedido.pesoTotalGramas || 0) > PESO_MAXIMO_CORREIOS_GRAMAS,
   total: Number(pedido.total || 0),
   status: STATUS_PEDIDO(pedido),
 });
@@ -228,6 +230,11 @@ export const apiStatus = async (req, res) => {
 
 export const cotar = async (req, res) => {
   try {
+    // Cotação de um pedido da loja: confere o peso total dele.
+    if (req.body?.pedidoId) {
+      const pedido = await Pedido.findOne({ where: { id: req.body.pedidoId, tipo: "PEDIDO" }, attributes: ["pesoTotalGramas"] });
+      if (pedido) garantirPesoCorreios("PAC", pedido.pesoTotalGramas);
+    }
     const resultado = await cotarServicosApi(req.body || {});
     res.json(resultado);
   } catch (error) {
@@ -261,6 +268,7 @@ export const criarPostagem = async (req, res) => {
 
     // Número e cliente vêm do banco, não do navegador.
     const pedido = await obterPedido(pedidoId);
+    garantirPesoCorreios("PAC", pedido.pesoTotalGramas);
 
     const resultado = await criarPostagemApi({
       destinatario,

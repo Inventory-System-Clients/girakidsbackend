@@ -237,6 +237,18 @@ const opcaoBraspress = async (cepLimpo, documento, carga, ajuste) => {
   }
 };
 
+// Limite dos Correios: pedido acima de 30 kg nunca vai por PAC/SEDEX (nem
+// pelo cliente nem pela equipe), mesmo que a caixa seja pequena.
+export const PESO_MAXIMO_CORREIOS_GRAMAS = 30000;
+export const garantirPesoCorreios = (metodoEnvio, pesoGramas) => {
+  if (!["PAC", "SEDEX"].includes(metodoEnvio)) return;
+  const peso = Number(pesoGramas) || 0;
+  if (peso > PESO_MAXIMO_CORREIOS_GRAMAS) {
+    const kg = (peso / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+    throw Object.assign(new Error(`Pedido com ${kg} kg: acima de 30 kg não pode ir pelos Correios (PAC/SEDEX). Use transportadora ou retirada.`), { status: 400 });
+  }
+};
+
 // Opções de entrega do checkout. PAC/SEDEX só com CEP válido; Braspress em
 // paralelo (semBraspress quando só interessa Correios).
 export const cotarFrete = async ({ cep, uf, itens, documento, semBraspress = false, braspressAjuste = null }) => {
@@ -267,7 +279,7 @@ const cotarCorreios = async ({ uf, carga, cepLimpo }) => {
     opcoes.push(...correios.map((c) => ({ ...c, disponivel: false, motivo: "Frete indisponível para estes produtos — fale com o time de vendas" })));
     return { opcoes, pesoGramas: carga.pesoGramas };
   }
-  if (carga.pesoGramas > 30000) {
+  if (carga.pesoGramas > PESO_MAXIMO_CORREIOS_GRAMAS) {
     opcoes.push(...correios.map((c) => ({ ...c, disponivel: false, motivo: "Acima de 30 kg — use transportadora" })));
     return { opcoes, pesoGramas: carga.pesoGramas };
   }

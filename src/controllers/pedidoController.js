@@ -33,7 +33,7 @@ import {
   devolverEstoquePedido,
   verificarEstoque,
 } from "../services/estoqueService.js";
-import { cotarFrete } from "../services/freteService.js";
+import { cotarFrete, garantirPesoCorreios } from "../services/freteService.js";
 import { statusPagamentos } from "../services/pagamentos/index.js";
 import { lerConfiguracao, salvarConfiguracao } from "../models/Configuracao.js";
 import { rastrearObjetoApi } from "../services/correiosApiService.js";
@@ -692,6 +692,10 @@ export const editar = async (req, res) => {
       }
       atualizacao.taxas = taxas;
       atualizacao.total = total;
+      // Itens ou envio mudaram: acima de 30 kg não fica nos Correios.
+      if (Array.isArray(corpo.itens) || corpo.metodoEnvio !== undefined) {
+        garantirPesoCorreios(atualizacao.metodoEnvio ?? pedido.metodoEnvio, atualizacao.pesoTotalGramas ?? pedido.pesoTotalGramas);
+      }
       if (pedido.pendenciaStatus === "ABERTA") {
         atualizacao.pendenciaValor = arredondar(total - totalRecebido(pedido));
       }
@@ -821,6 +825,7 @@ export const alterarTransportadora = async (req, res) => {
     // Retirada e Correios não têm transportadora; escolher uma transportadora
     // sem informar o método passa o pedido para "Transportadora".
     const metodo = metodoEnvio || (escolha || transportadoraId ? "TRANSPORTADORA" : pedido.metodoEnvio);
+    if (metodo !== pedido.metodoEnvio) garantirPesoCorreios(metodo, pedido.pesoTotalGramas);
     const comTransportadora = metodo === "TRANSPORTADORA";
     // Aceita o id de um parceiro ou a escolha do seletor (planilha/web), que
     // é cadastrada em Parceiros se ainda não existir.
