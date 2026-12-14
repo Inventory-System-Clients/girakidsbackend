@@ -10,6 +10,11 @@ import {
   Parceiro,
   Usuario,
   AlertaPagamento,
+  Cheque,
+  CorreiosPostagem,
+  LogAtividade,
+  PedidoCustoExtra,
+  WhatsappMensagem,
 } from "../models/index.js";
 import {
   INCLUDE_COMPLETO,
@@ -624,6 +629,71 @@ export const cancelar = async (req, res) => {
     await responderPedido(res, req.params.id);
   } catch (error) {
     responderErro(res, error, "Erro ao cancelar pedido");
+  }
+};
+
+// Excluir de vez (só ADMIN), em qualquer situação, inclusive expedido/pago.
+// Devolve o crédito usado ao cliente e, se pedirem, os produtos ao estoque
+// (pedido expedido normalmente não devolve: a mercadoria já saiu). Apaga
+// itens, parcelas, cheques, custos extras, postagens e avisos de WhatsApp do
+// pedido; a movimentação de estoque fica no histórico. Um resumo do pedido
+// fica guardado no log de atividades.
+export const excluir = async (req, res) => {
+  try {
+    if (req.usuario?.role !== "ADMIN") throw erroHttp(403, "Só o administrador pode excluir pedidos.");
+    const devolverEstoque = req.body?.devolverEstoque === true;
+    const motivo = String(req.body?.motivo || "").trim().slice(0, 500) || null;
+    let resumo = null;
+    await sequelize.transaction(async (transaction) => {
+      const pedido = await carregarParaAlterar(req.params.id, transaction);
+      const cancelado = pedido.statusVendas === "CANCELADO";
+      // Cancelado já devolveu estoque e crédito.
+      if (!cancelado && devolverEstoque) {
+        await devolverEstoquePedido(pedido, req.usuario, transaction, `Exclusão do pedido ${pedido.numero}`);
+      }
+      if (!cancelado && Number(pedido.creditoUsado) > 0 && pedido.clienteId) {
+        const cliente = await Usuario.findByPk(pedido.clienteId, { transaction, lock: transaction.LOCK.UPDATE });
+        if (cliente) await cliente.update({ credito: arredondar(Number(cliente.credito) + Number(pedido.creditoUsado)) }, { transaction });
+      }
+      resumo = {
+        pedidoId: pedido.id,
+        numero: pedido.numero,
+        tipo: pedido.tipo,
+        cliente: pedido.clienteNome,
+        documento: pedido.documento,
+        total: Number(pedido.total),
+        totalRecebido: totalRecebido(pedido),
+        formaPagamento: pedido.formaPagamento,
+        statusVendas: pedido.statusVendas,
+        statusFinanceiro: pedido.statusFinanceiro,
+        statusExpedicao: pedido.statusExpedicao,
+        notaFiscal: pedido.notaFiscalNumero || null,
+        codigoRastreio: pedido.codigoRastreio || null,
+        estoqueDevolvido: !cancelado && devolverEstoque && Boolean(pedido.estoqueBaixado),
+        itens: (pedido.itens || []).map((i) => ({ nome: i.nome, quantidade: i.quantidade, total: Number(i.total) })),
+        motivo,
+      };
+      const onde = { where: { pedidoId: pedido.id }, transaction };
+      await Promise.all([
+        PedidoItem.destroy(onde),
+        PedidoParcela.destroy(onde),
+        PedidoCustoExtra.destroy(onde),
+        Cheque.destroy(onde),
+        CorreiosPostagem.destroy(onde),
+        WhatsappMensagem.destroy(onde),
+        AlertaPagamento.destroy(onde),
+      ]);
+      // Orçamento que gerou este pedido pode gerar outro.
+      await Pedido.update({ pedidoGeradoId: null, pedidoGeradoNumero: null }, { where: { pedidoGeradoId: pedido.id }, transaction });
+      await pedido.destroy({ transaction });
+      await LogAtividade.create(
+        { usuarioId: req.usuario.id, acao: "EXCLUIR_PEDIDO_DETALHES", entidade: "Pedido", detalhes: resumo, ipAddress: req.ip, userAgent: req.get("user-agent") },
+        { transaction },
+      );
+    });
+    res.json({ ok: true, numero: resumo?.numero });
+  } catch (error) {
+    responderErro(res, error, "Erro ao excluir pedido");
   }
 };
 

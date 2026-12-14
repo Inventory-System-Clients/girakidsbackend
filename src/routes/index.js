@@ -118,6 +118,7 @@ router.post("/pedidos/:id/retirado", autenticar, exigirPermissao("VENDAS", "FINA
 router.put("/pedidos/:id/reabrir", autenticar, exigirPermissao("VENDAS"), registrarLog("REABRIR_PEDIDO", "Pedido"), pedidos.reabrir);
 router.post("/pedidos/:id/liberar", autenticar, vendasOuFinanceiro, registrarLog("LIBERAR_PEDIDO", "Pedido"), pedidos.liberar);
 router.post("/pedidos/:id/cancelar", autenticar, exigirPermissao("VENDAS"), registrarLog("CANCELAR_PEDIDO", "Pedido"), pedidos.cancelar);
+router.delete("/pedidos/:id", autenticar, exigirAdmin, registrarLog("EXCLUIR_PEDIDO", "Pedido"), pedidos.excluir);
 router.put("/pedidos/:id/forma-pagamento", autenticar, vendasOuFinanceiro, registrarLog("ALTERAR_FORMA_PAGAMENTO", "Pedido"), pedidos.alterarFormaPagamento);
 router.put("/pedidos/:id/transportadora", autenticar, exigirPermissao("VENDAS", "EXPEDICAO"), registrarLog("ALTERAR_TRANSPORTADORA", "Pedido"), pedidos.alterarTransportadora);
 // Diagnóstico da cotação Braspress (estrutura da tela depois do login).

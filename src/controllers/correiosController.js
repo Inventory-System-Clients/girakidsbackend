@@ -35,6 +35,16 @@ const STATUS_PEDIDO = (pedido) => {
   return pedido.statusVendas === "LIBERADO" ? "LIBERADO" : "AGUARDANDO";
 };
 
+// Etiqueta/declaração dos Correios só para pedido com entrega PAC ou SEDEX
+// (retirada e transportadora não: evita etiqueta feita sem querer).
+const ENVIOS_CORREIOS = ["PAC", "SEDEX"];
+const garantirEnvioCorreios = (pedido) => {
+  if (!ENVIOS_CORREIOS.includes(pedido.metodoEnvio)) {
+    const nome = METODOS_ENVIO[pedido.metodoEnvio] || "a definir";
+    throw Object.assign(new Error(`A entrega deste pedido é "${nome}", não Correios. Para fazer etiqueta e declaração, mude a forma de entrega para PAC ou SEDEX.`), { status: 400 });
+  }
+};
+
 const resumoPedido = (pedido) => ({
   id: pedido.id,
   numero: pedido.numero,
@@ -48,6 +58,7 @@ const resumoPedido = (pedido) => ({
   pesoGramas: Number(pedido.pesoTotalGramas || 0),
   // Acima de 30 kg: não pode cotar nem postar pelos Correios.
   acimaLimiteCorreios: Number(pedido.pesoTotalGramas || 0) > PESO_MAXIMO_CORREIOS_GRAMAS,
+  envioCorreios: ENVIOS_CORREIOS.includes(pedido.metodoEnvio),
   total: Number(pedido.total || 0),
   status: STATUS_PEDIDO(pedido),
 });
@@ -232,8 +243,11 @@ export const cotar = async (req, res) => {
   try {
     // Cotação de um pedido da loja: confere o peso total dele.
     if (req.body?.pedidoId) {
-      const pedido = await Pedido.findOne({ where: { id: req.body.pedidoId, tipo: "PEDIDO" }, attributes: ["pesoTotalGramas"] });
-      if (pedido) garantirPesoCorreios("PAC", pedido.pesoTotalGramas);
+      const pedido = await Pedido.findOne({ where: { id: req.body.pedidoId, tipo: "PEDIDO" }, attributes: ["pesoTotalGramas", "metodoEnvio"] });
+      if (pedido) {
+        garantirEnvioCorreios(pedido);
+        garantirPesoCorreios("PAC", pedido.pesoTotalGramas);
+      }
     }
     const resultado = await cotarServicosApi(req.body || {});
     res.json(resultado);
@@ -268,6 +282,7 @@ export const criarPostagem = async (req, res) => {
 
     // Número e cliente vêm do banco, não do navegador.
     const pedido = await obterPedido(pedidoId);
+    garantirEnvioCorreios(pedido);
     garantirPesoCorreios("PAC", pedido.pesoTotalGramas);
 
     const resultado = await criarPostagemApi({
