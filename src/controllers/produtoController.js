@@ -374,35 +374,68 @@ const validarBlackFriday = (p) => {
   if (original <= promocional) throw erroHttp(400, "O valor riscado da Black Friday precisa ser maior que o valor com desconto.");
 };
 
-export const criar = async (req, res) => {
-  try {
-    const dados = normalizar(req.body || {});
-    validar(dados, true);
-    validarBlackFriday(dados);
-    const existente = await Produto.findOne({ where: { sku: dados.sku, arquivado: false } });
-    if (existente) throw erroHttp(409, "Já existe um produto ativo com este SKU.");
-    const produto = await sequelize.transaction(async (transaction) => {
-      await garantirCategoria(dados.categoria, transaction);
-      const novo = await Produto.create(
-        { ...dados, estoque: 0, criadoPor: req.usuario.nome, atualizadoPor: req.usuario.nome },
+// Categoria marcada como licenciada: todo produto dela é licenciado.
+const aplicarCategoriaLicenciada = async (dados, transaction) => {
+  if (!dados.categoria) return;
+  const categoria = await Categoria.findOne({ where: { nome: dados.categoria }, attributes: ["licenciado"], transaction });
+  if (categoria?.licenciado) dados.licenciado = true;
+};
+
+// Cadastro e edição (usados pela tela e pelo Giraldo).
+export const criarProduto = async (corpo, usuario) => {
+  const dados = normalizar(corpo || {});
+  validar(dados, true);
+  validarBlackFriday(dados);
+  const existente = await Produto.findOne({ where: { sku: dados.sku, arquivado: false } });
+  if (existente) throw erroHttp(409, "Já existe um produto ativo com este SKU.");
+  const produto = await sequelize.transaction(async (transaction) => {
+    await garantirCategoria(dados.categoria, transaction);
+    await aplicarCategoriaLicenciada(dados, transaction);
+    const novo = await Produto.create({ ...dados, estoque: 0, criadoPor: usuario.nome, atualizadoPor: usuario.nome }, { transaction });
+    const estoqueInicial = Math.round(numero(corpo?.estoque));
+    if (estoqueInicial > 0) {
+      await movimentar({ produto: novo, delta: estoqueInicial, tipo: "AJUSTE", motivo: "Estoque inicial do cadastro", usuario, transaction });
+    }
+    return novo;
+  });
+  const criado = await Produto.findByPk(produto.id);
+  await verificarImagemEsgotado(criado).catch(() => {});
+  return criado;
+};
+
+export const atualizarProduto = async (id, corpo, usuario) => {
+  const dados = normalizar(corpo || {});
+  validar(dados, false);
+  await sequelize.transaction(async (transaction) => {
+    const produto = await Produto.findByPk(id, { transaction });
+    if (!produto) throw erroHttp(404, "Produto não encontrado.");
+    await garantirCategoria(dados.categoria, transaction);
+    if (dados.categoria && dados.categoria !== produto.categoria) await aplicarCategoriaLicenciada(dados, transaction);
+    validarBlackFriday({ ...produto.toJSON(), ...dados });
+    const historico = [];
+    if (dados.precoVenda !== undefined && Number(produto.precoVenda) !== dados.precoVenda) {
+      historico.push({ campo: "VENDA", valorAnterior: produto.precoVenda, valorNovo: dados.precoVenda });
+    }
+    if (dados.custo !== undefined && Number(produto.custo ?? NaN) !== dados.custo && !(produto.custo == null && dados.custo == null)) {
+      historico.push({ campo: "CUSTO", valorAnterior: produto.custo, valorNovo: dados.custo });
+    }
+    await produto.update({ ...dados, atualizadoPor: usuario.nome }, { transaction });
+    if (historico.length) {
+      await HistoricoPreco.bulkCreate(
+        historico.map((h) => ({ ...h, produtoId: produto.id, origem: "EDICAO", usuarioNome: usuario.nome })),
         { transaction },
       );
-      const estoqueInicial = Math.round(numero(req.body?.estoque));
-      if (estoqueInicial > 0) {
-        await movimentar({
-          produto: novo,
-          delta: estoqueInicial,
-          tipo: "AJUSTE",
-          motivo: "Estoque inicial do cadastro",
-          usuario: req.usuario,
-          transaction,
-        });
-      }
-      return novo;
-    });
-    res.locals.entityId = produto.id;
-    const criado = await Produto.findByPk(produto.id);
-    await verificarImagemEsgotado(criado).catch(() => {});
+    }
+  });
+  const atualizado = await Produto.findByPk(id);
+  await verificarImagemEsgotado(atualizado).catch(() => {});
+  return atualizado;
+};
+
+export const criar = async (req, res) => {
+  try {
+    const criado = await criarProduto(req.body || {}, req.usuario);
+    res.locals.entityId = criado.id;
     res.status(201).json(serializarAdmin(criado));
   } catch (error) {
     responderErro(res, error, "Erro ao criar produto");
@@ -411,31 +444,7 @@ export const criar = async (req, res) => {
 
 export const atualizar = async (req, res) => {
   try {
-    const dados = normalizar(req.body || {});
-    validar(dados, false);
-    await sequelize.transaction(async (transaction) => {
-      const produto = await Produto.findByPk(req.params.id, { transaction });
-      if (!produto) throw erroHttp(404, "Produto não encontrado.");
-      await garantirCategoria(dados.categoria, transaction);
-      validarBlackFriday({ ...produto.toJSON(), ...dados });
-      const historico = [];
-      if (dados.precoVenda !== undefined && Number(produto.precoVenda) !== dados.precoVenda) {
-        historico.push({ campo: "VENDA", valorAnterior: produto.precoVenda, valorNovo: dados.precoVenda });
-      }
-      if (dados.custo !== undefined && Number(produto.custo ?? NaN) !== dados.custo && !(produto.custo == null && dados.custo == null)) {
-        historico.push({ campo: "CUSTO", valorAnterior: produto.custo, valorNovo: dados.custo });
-      }
-      await produto.update({ ...dados, atualizadoPor: req.usuario.nome }, { transaction });
-      if (historico.length) {
-        await HistoricoPreco.bulkCreate(
-          historico.map((h) => ({ ...h, produtoId: produto.id, origem: "EDICAO", usuarioNome: req.usuario.nome })),
-          { transaction },
-        );
-      }
-    });
-    const atualizado = await Produto.findByPk(req.params.id);
-    await verificarImagemEsgotado(atualizado).catch(() => {});
-    res.json(serializarAdmin(atualizado));
+    res.json(serializarAdmin(await atualizarProduto(req.params.id, req.body || {}, req.usuario)));
   } catch (error) {
     responderErro(res, error, "Erro ao atualizar produto");
   }
@@ -539,7 +548,14 @@ export const listarCategorias = async (req, res) => {
       }),
     ]);
     const porNome = new Map(contagem.map((c) => [c.categoria, Number(c.total)]));
-    res.json(categorias.map((c) => ({ ...c.toJSON(), totalProdutos: porNome.get(c.nome) || 0 })));
+    const licenciados = await Produto.findAll({
+      where: { arquivado: false, licenciado: true },
+      attributes: ["categoria", [fn("COUNT", col("id")), "total"]],
+      group: ["categoria"],
+      raw: true,
+    });
+    const licPorNome = new Map(licenciados.map((c) => [c.categoria, Number(c.total)]));
+    res.json(categorias.map((c) => ({ ...c.toJSON(), totalProdutos: porNome.get(c.nome) || 0, totalLicenciados: licPorNome.get(c.nome) || 0 })));
   } catch (error) {
     responderErro(res, error, "Erro ao listar categorias");
   }
@@ -555,8 +571,16 @@ export const salvarCategoria = async (req, res) => {
         if (nome && nome !== categoria.nome) {
           await Produto.update({ categoria: nome }, { where: { categoria: categoria.nome }, transaction });
         }
+        // Licenciada: marca (ou desmarca) todos os produtos da categoria de uma vez.
+        if (req.body?.licenciado !== undefined) {
+          await Produto.update({ licenciado: Boolean(req.body.licenciado), atualizadoPor: req.usuario?.nome || null }, { where: { categoria: nome || categoria.nome }, transaction });
+        }
         await categoria.update(
-          { ...(nome ? { nome } : {}), ...(req.body?.visivel !== undefined ? { visivel: Boolean(req.body.visivel) } : {}) },
+          {
+            ...(nome ? { nome } : {}),
+            ...(req.body?.visivel !== undefined ? { visivel: Boolean(req.body.visivel) } : {}),
+            ...(req.body?.licenciado !== undefined ? { licenciado: Boolean(req.body.licenciado) } : {}),
+          },
           { transaction },
         );
       });

@@ -7,6 +7,7 @@ import { statusPagamentos } from "../services/pagamentos/index.js";
 import { clientePodeCombinar, ehInterno } from "../services/pedidoService.js";
 import { ENDERECO_LOJA_PADRAO, FORMAS_PAGAMENTO, FORMAS_SHOWROOM } from "../utils/formasPagamento.js";
 import { arredondar, erroHttp, responderErro, somenteDigitos } from "../utils/helpers.js";
+import { FERRAMENTAS_ADMIN, INSTRUCOES_ADMIN, clienteParaCheckout, executarFerramentaAdmin } from "../services/giraldoAdminService.js";
 
 // Giraldo: assistente de compras do catálogo (OpenAI com ferramentas).
 // O modelo consulta o catálogo/frete aqui no backend e termina cada resposta
@@ -16,7 +17,7 @@ import { arredondar, erroHttp, responderErro, somenteDigitos } from "../utils/he
 // Endereço trocável só para testes locais com uma IA simulada.
 const OPENAI_CHAT_URL = process.env.OPENAI_CHAT_URL || "https://api.openai.com/v1/chat/completions";
 const MODELO = () => process.env.OPENAI_MODEL_ASSISTENTE || process.env.OPENAI_MODEL || "gpt-4.1-mini";
-const MAX_RODADAS = 5;
+const MAX_RODADAS = 6;
 const MAX_HISTORICO = 24;
 
 // ---------------------------------------------------------------------------
@@ -363,6 +364,7 @@ const FERRAMENTAS = [
                     "definir_parcelas",
                     "definir_observacao",
                     "preencher_dados",
+                    "escolher_cliente",
                   ],
                 },
                 produtoId: { type: "string" },
@@ -377,6 +379,7 @@ const FERRAMENTAS = [
                 texto: { type: "string", description: "definir_observacao: observação do pedido." },
                 campo: { type: "string", enum: ["nome", "telefone", "documento", "numero", "complemento"], description: "preencher_dados: campo do formulário." },
                 valor: { type: "string", description: "preencher_dados: valor do campo." },
+                clienteId: { type: "string", description: "escolher_cliente (só administrador): id vindo de buscar_clientes." },
               },
               required: ["tipo"],
             },
@@ -389,11 +392,11 @@ const FERRAMENTAS = [
   },
 ];
 
-const chamarModelo = async (mensagens) => {
+const chamarModelo = async (mensagens, ferramentas = FERRAMENTAS) => {
   const resposta = await fetch(OPENAI_CHAT_URL, {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: MODELO(), messages: mensagens, tools: FERRAMENTAS, tool_choice: "required", temperature: 0.2, max_tokens: 900 }),
+    body: JSON.stringify({ model: MODELO(), messages: mensagens, tools: ferramentas, tool_choice: "required", temperature: 0.2, max_tokens: 900 }),
   });
   const dados = await resposta.json().catch(() => ({}));
   if (!resposta.ok) throw erroHttp(502, dados?.error?.message || "O Giraldo não conseguiu responder agora.");
@@ -440,6 +443,7 @@ const validarResposta = (args, { porId, pagamentos, telas, pagina }) => {
       if (a.tipo === "abrir_produto") return porId.has(a.produtoId);
       if (a.tipo === "definir_parcelas") return Number(a.parcelas) >= 1 && Number(a.parcelas) <= 12;
       if (a.tipo === "definir_observacao") return typeof a.texto === "string";
+      if (a.tipo === "escolher_cliente") return /^[0-9a-f-]{36}$/i.test(String(a.clienteId || ""));
       if (a.tipo === "preencher_dados") return ["nome", "telefone", "documento", "numero", "complemento"].includes(a.campo) && String(a.valor || "").trim().length > 0;
       return true;
     });
@@ -507,8 +511,12 @@ export const conversar = async (req, res) => {
     if (!historico.length || historico[historico.length - 1].role !== "user") throw erroHttp(400, "Envie a mensagem do usuário.");
 
     const ctx = await montarContexto({ usuario: req.usuario, carrinho, estado, pagina: String(pagina).slice(0, 120), checkout });
+    // Administrador: o Giraldo também edita/cadastra produtos, escolhe cliente
+    // para tirar pedido e consulta pedidos (ver giraldoAdminService).
+    const admin = req.usuario?.role === "ADMIN";
+    const ferramentas = admin ? [...FERRAMENTAS, ...FERRAMENTAS_ADMIN] : FERRAMENTAS;
     const conversa = [
-      { role: "system", content: INSTRUCOES.replaceAll("{WHATSAPP}", ctx.contexto.whatsappComercial).replaceAll("{ENDERECO}", ctx.contexto.enderecoLoja) },
+      { role: "system", content: INSTRUCOES.replaceAll("{WHATSAPP}", ctx.contexto.whatsappComercial).replaceAll("{ENDERECO}", ctx.contexto.enderecoLoja) + (admin ? INSTRUCOES_ADMIN : "") },
       { role: "system", content: `CONTEXTO ATUAL (JSON): ${JSON.stringify(ctx.contexto)}` },
       ...historico,
     ];
@@ -518,8 +526,9 @@ export const conversar = async (req, res) => {
     let ultimaBusca = null;
     const pediuCatalogo = /(mostr|ver |veja|abr|exib).{0,40}(cat[aá]logo|site|tela)|no cat[aá]logo/i.test(historico[historico.length - 1].content);
     let corrigiu = false;
+    let alterouCadastro = false;
     for (let rodada = 0; rodada < MAX_RODADAS; rodada += 1) {
-      const msg = await chamarModelo(conversa);
+      const msg = await chamarModelo(conversa, ferramentas);
       const chamadas = msg?.tool_calls || [];
       const final = chamadas.find((c) => c.function?.name === "responder_usuario");
       if (final) {
@@ -537,6 +546,10 @@ export const conversar = async (req, res) => {
         const navegou = resposta.acoes.some((a) => ["mostrar_catalogo", "navegar", "abrir_produto", "abrir_carrinho", "ir_checkout"].includes(a.tipo));
         if (pediuCatalogo && ultimaBusca && !navegou) resposta.acoes.push({ tipo: "mostrar_catalogo", busca: ultimaBusca.slice(0, 80) });
         if (resposta.acoes.some((a) => a.tipo === "whatsapp_comercial")) resposta.whatsappComercial = ctx.whatsapp;
+        // Escolher cliente (só admin): leva os dados do cadastro para o carrinho.
+        for (const a of resposta.acoes.filter((x) => x.tipo === "escolher_cliente")) a.cliente = admin ? await clienteParaCheckout(a.clienteId) : null;
+        resposta.acoes = resposta.acoes.filter((a) => a.tipo !== "escolher_cliente" || a.cliente);
+        if (alterouCadastro) resposta.atualizarCatalogo = true;
         // Já no carrinho: não anuncia que "abriu o carrinho".
         if (String(pagina).startsWith("/checkout") && !navegou) {
           resposta.mensagem = resposta.mensagem.replace(/\s*Abri o carrinho( para você)?[.!]?\s*/i, " ").trim() || resposta.mensagem;
@@ -559,6 +572,12 @@ export const conversar = async (req, res) => {
               resultado = opcoes
                 .filter((o) => ["PAC", "SEDEX"].includes(o.metodo))
                 .map((o) => ({ metodo: o.metodo, disponivel: o.disponivel, valor: o.valor, prazoDiasUteis: o.prazoDias, motivo: o.motivo }));
+            }
+          } else if (admin && FERRAMENTAS_ADMIN.some((f) => f.function.name === chamada.function.name)) {
+            resultado = await executarFerramentaAdmin(chamada.function.name, args, { usuario: req.usuario, historico });
+            if (resultado?.gravado) {
+              alterouCadastro = true;
+              cacheCatalogo = { em: 0, produtos: [], categorias: [] };
             }
           } else {
             resultado = { erro: "Ferramenta desconhecida." };
@@ -587,7 +606,7 @@ export const transcrever = async (req, res) => {
     corpo.append("file", new Blob([req.file.buffer], { type: tipo }), `audio.${extensao}`);
     corpo.append("model", process.env.OPENAI_MODEL_TRANSCRICAO || "gpt-4o-mini-transcribe");
     corpo.append("language", "pt");
-    corpo.append("prompt", "Pedido de compra de brinquedos: bolinhas pula-pula 27mm 32mm 45mm, cápsulas, encapsulados 1 polegada e 2 polegadas, Pokémon, Minecraft, pelúcias, grua, embalagens, PAC, SEDEX, PIX.");
+    corpo.append("prompt", "Pedido de compra de brinquedos: bolinhas pula-pula 27mm 32mm 45mm, cápsulas, encapsulados 1 polegada e 2 polegadas, Pokémon, Minecraft, pelúcias, grua, embalagens, PAC, SEDEX, PIX. Gestão: cadastrar produto, preço por unidade, custo, estoque, categoria, licenciado, Black Friday, arquivar, cliente, pedido número.");
     const resposta = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
       headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },

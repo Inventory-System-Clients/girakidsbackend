@@ -21,6 +21,13 @@ const Categoria = sequelize.define(
       allowNull: false,
       defaultValue: true,
     },
+    // Categoria de itens licenciados: todos os produtos dela (e os novos que
+    // entrarem nela) ficam licenciados.
+    licenciado: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
   },
   {
     tableName: "categorias",
