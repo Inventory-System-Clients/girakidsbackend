@@ -24,7 +24,18 @@ export const FORMAS_PAGAMENTO = {
   A_RECEBER: { nome: "A receber", admin: true, taxa: 0 },
   A_DEFINIR: { nome: "A definir", admin: true, taxa: 0 },
   MESCLA: { nome: "Mescla de pagamentos", admin: true, taxa: 0 },
+  // Única forma dos pedidos de itens licenciados (e só deles): o pagamento é
+  // combinado com o comercial e cai em conta externa.
+  LICENCIADO: {
+    nome: "Combinar pagamento com o comercial (licenciados)",
+    taxa: 0,
+    licenciado: true,
+    contatoComercial: true,
+    aviso: "Itens licenciados: o pagamento é combinado com o comercial. Ao finalizar, abrimos o WhatsApp com os dados do pedido.",
+  },
 };
+
+export const FORMA_LICENCIADO = "LICENCIADO";
 
 // Formas "admin" que o totem do showroom também pode usar (além das do cliente).
 export const FORMAS_SHOWROOM = ["MAQUININHA", "LINK_PAGAMENTO", "PIX_PRESENCIAL", "A_RECEBER", "MESCLA"];

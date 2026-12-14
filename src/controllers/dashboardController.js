@@ -36,8 +36,18 @@ const periodo = (query) => {
 const diaDaSemana = (data) =>
   new Date(new Date(data).toLocaleString("en-US", { timeZone: "America/Sao_Paulo" })).getDay();
 
+// Pedido de itens licenciados: o pagamento cai em conta externa, então o que
+// entra como venda é só a comissão cadastrada no Time Financeiro (0 até lá).
+const valorEntrada = (pedido) =>
+  pedido.licenciado ? (pedido.comissaoValor != null ? Number(pedido.comissaoValor) : 0) : Number(pedido.total);
+
 // Venda dos itens, custo (sem custo cadastrado = 0) e receita líquida.
 const analisarPedido = (pedido) => {
+  if (pedido.licenciado) {
+    const comissao = valorEntrada(pedido);
+    const custoExtra = (pedido.custosExtras || []).reduce((s, c) => s + Number(c.valor), 0);
+    return { total: comissao, vendaItens: comissao, custoItens: 0, custoCompleto: true, custoExtra, liquida: comissao - custoExtra, margemBruta: comissao };
+  }
   let vendaItens = 0;
   let custoItens = 0;
   let custoCompleto = true;
@@ -114,6 +124,9 @@ const vendidosNoPeriodo = ({ de, ate }) =>
 const agregarProdutos = (pedidos) => {
   const produtos = new Map();
   for (const pedido of pedidos) {
+    // Licenciados: a receita do item é a parte dele na comissão; sem custo.
+    const somaItens = (pedido.itens || []).reduce((s, i) => s + Number(i.total), 0);
+    const fator = pedido.licenciado ? (somaItens > 0 ? valorEntrada(pedido) / somaItens : 0) : 1;
     for (const item of pedido.itens) {
       const chave = item.produtoId || item.nome;
       const atual = produtos.get(chave) || {
@@ -123,9 +136,11 @@ const agregarProdutos = (pedidos) => {
       const unidades = item.quantidade * item.unidadesPacote;
       atual.pacotes += item.quantidade;
       atual.unidades += unidades;
-      atual.receita += Number(item.total);
-      atual.custo += Number(item.custoUnitario || 0) * unidades;
-      if (item.custoUnitario == null) atual.custoCompleto = false;
+      atual.receita += Number(item.total) * fator;
+      if (!pedido.licenciado) {
+        atual.custo += Number(item.custoUnitario || 0) * unidades;
+        if (item.custoUnitario == null) atual.custoCompleto = false;
+      }
       atual.pedidos.add(pedido.id);
       produtos.set(chave, atual);
     }
@@ -153,6 +168,11 @@ const chaveCliente = (pedido) => pedido.clienteId || (pedido.documento ? `doc:${
 // Pedido pago sem parcela que cubra o total (ex.: pago online) conta o resto
 // na forma do pedido, com banco não informado.
 const recebidoDoPedido = (pedido) => {
+  // Licenciados: entra a comissão (quando cadastrada e o pedido está pago).
+  if (pedido.licenciado) {
+    const comissao = valorEntrada(pedido);
+    return pedido.statusFinanceiro === "PAGO" && comissao > 0 ? [{ forma: "LICENCIADO", banco: "Comissão licenciados", valor: comissao }] : [];
+  }
   const linhas = (pedido.parcelas || [])
     .filter((p) => p.status === "RECEBIDA")
     .map((p) => ({ forma: p.metodoRecebido || p.metodoPrevisto || pedido.formaPagamento, banco: p.bancoRecebedor || null, valor: Number(p.valor) }));
@@ -186,7 +206,7 @@ const porBanco = (pedidos) =>
 // boleto (cada uma com seu vencimento) ou, sem parcelas em aberto, o saldo do
 // pedido de forma "Boleto".
 const boletosEmAberto = (pedido) => {
-  if (pedido.statusFinanceiro === "PAGO") return [];
+  if (pedido.statusFinanceiro === "PAGO" || pedido.licenciado) return [];
   const abertas = (pedido.parcelas || []).filter((p) => p.status === "ABERTA");
   if (abertas.length) {
     return abertas
@@ -213,16 +233,16 @@ const pagosNoPeriodo = async ({ de, ate }) => {
         { pagoEm: null, createdAt: { [Op.between]: [de, ate] } },
       ],
     },
-    attributes: ["id", "total", "taxas", "formaPagamento", "statusFinanceiro", "createdAt"],
+    attributes: ["id", "total", "taxas", "formaPagamento", "statusFinanceiro", "createdAt", "licenciado", "comissaoValor"],
     include: [{ model: PedidoParcela, as: "parcelas", attributes: ["status", "valor", "metodoPrevisto", "metodoRecebido", "bancoRecebedor"] }],
   });
   const formas = new Map();
   const r = { pedidos: 0, valor: 0, taxas: 0, doPeriodo: 0, deAntes: 0 };
   for (const pedido of pedidos) {
-    const total = Number(pedido.total);
+    const total = valorEntrada(pedido);
     r.pedidos += 1;
     r.valor += total;
-    r.taxas += Number(pedido.taxas);
+    r.taxas += pedido.licenciado ? 0 : Number(pedido.taxas);
     if (new Date(pedido.createdAt) >= de) r.doPeriodo += total;
     else r.deAntes += total;
     const f = formas.get(pedido.formaPagamento) || { forma: pedido.formaPagamento, pedidos: 0, valor: 0 };
@@ -253,14 +273,14 @@ const comparativoMes = async () => {
   const mesAnterior = new Date(Date.UTC(ano, mes - 2, 1)).toISOString().slice(0, 7);
   const pedidos = await Pedido.findAll({
     where: { tipo: "PEDIDO", statusVendas: { [Op.ne]: "CANCELADO" }, createdAt: { [Op.gte]: inicioDoDia(`${mesAnterior}-01`) } },
-    attributes: ["total", "createdAt"],
+    attributes: ["total", "createdAt", "licenciado", "comissaoValor"],
     raw: true,
   });
   const porDia = { [mesAtual]: new Array(32).fill(0), [mesAnterior]: new Array(32).fill(0) };
   for (const pedido of pedidos) {
     const iso = dataISO(pedido.createdAt);
     const lista = porDia[iso.slice(0, 7)];
-    if (lista) lista[Number(iso.slice(8, 10))] += Number(pedido.total);
+    if (lista) lista[Number(iso.slice(8, 10))] += valorEntrada(pedido);
   }
   const [anoA, mesA] = mesAnterior.split("-").map(Number);
   const ultimoDiaAnterior = new Date(Date.UTC(anoA, mesA, 0)).getUTCDate();
@@ -303,7 +323,7 @@ const clientesNovosRecorrentes = async (pedidos, de) => {
     const g = grupos[anteriores.has(chave) ? "recorrentes" : "novos"];
     g.clientes.add(chave);
     g.pedidos += 1;
-    g.bruta += Number(pedido.total);
+    g.bruta += valorEntrada(pedido);
   }
   return Object.fromEntries(Object.entries(grupos).map(([k, g]) => [k, { clientes: g.clientes.size, pedidos: g.pedidos, bruta: arredondar(g.bruta) }]));
 };
@@ -450,13 +470,13 @@ export const meta = async (req, res) => {
         statusVendas: { [Op.ne]: "CANCELADO" },
         createdAt: { [Op.between]: [p.de, p.ate] },
       },
-      attributes: ["total", "createdAt"],
+      attributes: ["total", "createdAt", "licenciado", "comissaoValor"],
       raw: true,
     });
     const porDia = new Map();
     for (const pedido of pedidos) {
       const dia = dataISO(pedido.createdAt);
-      porDia.set(dia, (porDia.get(dia) || 0) + Number(pedido.total));
+      porDia.set(dia, (porDia.get(dia) || 0) + valorEntrada(pedido));
     }
 
     // Percorre cada dia do período somando a meta diária proporcional.
@@ -564,14 +584,14 @@ export const expedidos = async (req, res) => {
     });
 
     const totalizar = (lista) => ({
-      valor: arredondar(lista.reduce((s, x) => s + Number(x.total), 0)),
+      valor: arredondar(lista.reduce((s, x) => s + valorEntrada(x), 0)),
       quantidade: lista.length,
       aguardandoPagamento: lista.filter((x) => x.statusFinanceiro === "AGUARDANDO_PAGAMENTO").length,
     });
     const porForma = new Map();
     for (const pedido of filtrados) {
       const atual = porForma.get(pedido.formaPagamento) || { forma: pedido.formaPagamento, valor: 0, quantidade: 0 };
-      atual.valor += Number(pedido.total);
+      atual.valor += valorEntrada(pedido);
       atual.quantidade += 1;
       porForma.set(pedido.formaPagamento, atual);
     }
@@ -1092,5 +1112,48 @@ export const boletos = async (req, res) => {
     });
   } catch (error) {
     responderErro(res, error, "Erro ao listar boletos");
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Licenciados: pedidos de itens licenciados e a comissão de cada um
+// ---------------------------------------------------------------------------
+
+// Pedidos de licenciados do período + todos ainda sem comissão cadastrada.
+export const licenciados = async (req, res) => {
+  try {
+    const p = periodo(req.query);
+    const pedidos = await Pedido.findAll({
+      where: {
+        tipo: "PEDIDO",
+        licenciado: true,
+        statusVendas: { [Op.ne]: "CANCELADO" },
+        [Op.or]: [{ createdAt: { [Op.between]: [p.de, p.ate] } }, { comissaoPercentual: null }],
+      },
+      attributes: ["id", "numero", "clienteNome", "total", "statusFinanceiro", "statusVendas", "createdAt", "comissaoPercentual", "comissaoValor", "comissaoEm", "comissaoPor"],
+      order: [["numero", "DESC"]],
+      limit: 300,
+    });
+    const lista = pedidos.map((x) => ({
+      id: x.id,
+      numero: x.numero,
+      numeroFormatado: formatarNumero(x),
+      clienteNome: x.clienteNome,
+      total: Number(x.total),
+      statusFinanceiro: x.statusFinanceiro,
+      createdAt: x.createdAt,
+      comissaoPercentual: x.comissaoPercentual != null ? Number(x.comissaoPercentual) : null,
+      comissaoValor: x.comissaoValor != null ? Number(x.comissaoValor) : null,
+      comissaoEm: x.comissaoEm,
+      comissaoPor: x.comissaoPor,
+    }));
+    res.json({
+      pedidos: lista,
+      pendentes: lista.filter((x) => x.comissaoPercentual == null).length,
+      totalVendido: arredondar(lista.reduce((s, x) => s + x.total, 0)),
+      totalComissao: arredondar(lista.reduce((s, x) => s + (x.comissaoValor || 0), 0)),
+    });
+  } catch (error) {
+    responderErro(res, error, "Erro ao carregar os pedidos de licenciados");
   }
 };

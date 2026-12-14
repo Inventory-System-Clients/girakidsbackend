@@ -63,6 +63,7 @@ const serializarCatalogo = (produto) => {
     estoque: p.estoque,
     modoVenda: p.modoVenda,
     destaque: p.destaque,
+    licenciado: Boolean(p.licenciado),
     disponivel,
     imagemUrl: !disponivel && p.imagemSemEstoqueUrl ? p.imagemSemEstoqueUrl : p.imagemUrl,
     // Esgotado sem arte própria de esgotado (ou com a mesma do estoque): o
@@ -297,7 +298,7 @@ const CAMPOS = [
   "sku", "nome", "descricao", "categoria", "tipo", "componentes", "modoVenda",
   "unidadesPacote", "pesoPacoteGramas", "tipoEmbalagem", "estoqueMinimo",
   "fornecedorPreferencialId", "observacoesCompra", "imagemUrl",
-  "imagemSemEstoqueUrl", "destaque", "videoUrl", "blackFriday",
+  "imagemSemEstoqueUrl", "destaque", "videoUrl", "blackFriday", "licenciado",
 ];
 
 // { altura, largura, comprimento } em cm (todos > 0 e até 300) ou null.
@@ -319,6 +320,7 @@ const normalizar = (corpo) => {
     if (corpo[campo] !== undefined) dados[campo] = corpo[campo] === "" || corpo[campo] == null ? null : numero(corpo[campo]);
   }
   if (dados.blackFriday !== undefined) dados.blackFriday = Boolean(dados.blackFriday);
+  if (dados.licenciado !== undefined) dados.licenciado = Boolean(dados.licenciado);
   if (corpo.custo !== undefined) dados.custo = corpo.custo === "" || corpo.custo == null ? null : numero(corpo.custo);
   if (dados.unidadesPacote !== undefined) dados.unidadesPacote = Math.max(1, Math.round(numero(dados.unidadesPacote)));
   if (dados.pesoPacoteGramas !== undefined) dados.pesoPacoteGramas = Math.max(0, Math.round(numero(dados.pesoPacoteGramas)));

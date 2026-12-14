@@ -119,6 +119,7 @@ router.put("/pedidos/:id/reabrir", autenticar, exigirPermissao("VENDAS"), regist
 router.post("/pedidos/:id/liberar", autenticar, vendasOuFinanceiro, registrarLog("LIBERAR_PEDIDO", "Pedido"), pedidos.liberar);
 router.post("/pedidos/:id/cancelar", autenticar, exigirPermissao("VENDAS"), registrarLog("CANCELAR_PEDIDO", "Pedido"), pedidos.cancelar);
 router.delete("/pedidos/:id", autenticar, exigirAdmin, registrarLog("EXCLUIR_PEDIDO", "Pedido"), pedidos.excluir);
+router.put("/pedidos/:id/comissao", autenticar, exigirPermissao("FINANCEIRO"), registrarLog("COMISSAO_LICENCIADO", "Pedido"), pedidos.definirComissao);
 router.put("/pedidos/:id/forma-pagamento", autenticar, vendasOuFinanceiro, registrarLog("ALTERAR_FORMA_PAGAMENTO", "Pedido"), pedidos.alterarFormaPagamento);
 router.put("/pedidos/:id/transportadora", autenticar, exigirPermissao("VENDAS", "EXPEDICAO"), registrarLog("ALTERAR_TRANSPORTADORA", "Pedido"), pedidos.alterarTransportadora);
 // Diagnóstico da cotação Braspress (estrutura da tela depois do login).
@@ -266,6 +267,7 @@ router.get("/dashboard/meta", ...fin, dashboard.meta);
 router.put("/dashboard/metas", ...fin, registrarLog("SALVAR_METAS", "Configuracao"), dashboard.salvarMetas);
 router.get("/dashboard/expedidos", ...fin, dashboard.expedidos);
 router.get("/dashboard/boletos", ...fin, dashboard.boletos);
+router.get("/dashboard/licenciados", ...fin, dashboard.licenciados);
 // Cheques recebidos: no caixa, enviados a fornecedores ou devolvidos.
 router.get("/cheques", ...fin, cheques.listar);
 router.get("/cheques/periodo", ...fin, cheques.periodo);

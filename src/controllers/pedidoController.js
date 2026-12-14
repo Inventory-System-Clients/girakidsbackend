@@ -23,7 +23,9 @@ import {
   ehInterno,
   ehShowroom,
   formatarNumero,
+  garantirFormaLicenciado,
   gerarBoletosDoPedido,
+  licenciadosDoCarrinho,
   lerBoletoConfig,
   lerParcelasCartao,
   montarFiltroPedidos,
@@ -632,6 +634,34 @@ export const cancelar = async (req, res) => {
   }
 };
 
+// Comissão de um pedido de itens licenciados (Time Financeiro): percentual
+// sobre o total do pedido. Só ela entra como venda no financeiro; vazio tira.
+export const definirComissao = async (req, res) => {
+  try {
+    const texto = String(req.body?.percentual ?? "").trim();
+    const percentual = texto === "" ? null : Number(texto.replace(",", "."));
+    if (percentual !== null && !(percentual >= 0 && percentual <= 100)) throw erroHttp(400, "Informe a comissão entre 0% e 100%.");
+    await sequelize.transaction(async (transaction) => {
+      const pedido = await carregarParaAlterar(req.params.id, transaction);
+      if (!pedido.licenciado) throw erroHttp(400, "Comissão é só para pedidos de itens licenciados.");
+      const valor = percentual === null ? null : arredondar((Number(pedido.total) * percentual) / 100);
+      await pedido.update(
+        {
+          comissaoPercentual: percentual,
+          comissaoValor: valor,
+          comissaoEm: percentual === null ? null : new Date(),
+          comissaoPor: percentual === null ? null : req.usuario.nome,
+          historico: evento(pedido, req.usuario, "COMISSAO_LICENCIADO", { percentual, valor, anterior: pedido.comissaoPercentual != null ? Number(pedido.comissaoPercentual) : null }),
+        },
+        { transaction },
+      );
+    });
+    await responderPedido(res, req.params.id);
+  } catch (error) {
+    responderErro(res, error, "Erro ao salvar a comissão");
+  }
+};
+
 // Excluir de vez (só ADMIN), em qualquer situação, inclusive expedido/pago.
 // Devolve o crédito usado ao cliente e, se pedirem, os produtos ao estoque
 // (pedido expedido normalmente não devolve: a mercadoria já saiu). Apaga
@@ -724,6 +754,10 @@ export const editar = async (req, res) => {
 
       let subtotal = Number(pedido.subtotal);
       if (Array.isArray(corpo.itens)) {
+        // Licenciados não se misturam com os demais, nem na edição.
+        if ((await licenciadosDoCarrinho(corpo.itens, transaction)) !== Boolean(pedido.licenciado)) {
+          throw erroHttp(400, pedido.licenciado ? "Este pedido é de itens licenciados: só dá para ter itens licenciados nele." : "Itens licenciados não podem entrar neste pedido: faça um pedido separado só com eles.");
+        }
         const estavaBaixado = pedido.estoqueBaixado;
         if (estavaBaixado) {
           await devolverEstoquePedido(pedido, req.usuario, transaction, `Edição do pedido ${pedido.numero}`);
@@ -800,6 +834,7 @@ export const alterarFormaPagamento = async (req, res) => {
     await sequelize.transaction(async (transaction) => {
       const pedido = await carregarParaAlterar(req.params.id, transaction);
       garantirNaoCancelado(pedido);
+      garantirFormaLicenciado(Boolean(pedido.licenciado), formaPagamento);
       let { taxas, total, composicao } = await calcularTotais({
         subtotal: Number(pedido.subtotal),
         desconto: Number(pedido.desconto),

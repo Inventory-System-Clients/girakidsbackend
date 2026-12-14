@@ -73,6 +73,13 @@ export const Pedido = sequelize.define(
     // Valor cobrado definido à mão ao trocar a forma de pagamento: as taxas
     // ficam fixas (não são recalculadas pelo percentual nas edições).
     taxasManuais: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    // Pedido de itens licenciados (pagamento por fora). No financeiro entra
+    // só a comissão recebida (percentual sobre o total), depois de cadastrada.
+    licenciado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    comissaoPercentual: { type: DataTypes.DECIMAL(6, 2), allowNull: true },
+    comissaoValor: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
+    comissaoEm: { type: DataTypes.DATE, allowNull: true },
+    comissaoPor: { type: DataTypes.STRING(150), allowNull: true },
     creditoUsado: {
       type: DataTypes.DECIMAL(12, 2),
       allowNull: false,

@@ -74,6 +74,9 @@ const Produto = sequelize.define(
     // precoOriginalBlackFriday riscado (sem valor: o precoVenda). Ambos por
     // unidade, como o precoVenda. Aparece no topo do catálogo.
     blackFriday: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    // Item licenciado: só vai em carrinho/pedido com outros licenciados e o
+    // pagamento é combinado com o comercial (cai em conta externa).
+    licenciado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     precoBlackFriday: { type: DataTypes.DECIMAL(12, 4), allowNull: true },
     precoOriginalBlackFriday: { type: DataTypes.DECIMAL(12, 4), allowNull: true },
     custo: {

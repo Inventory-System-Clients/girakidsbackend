@@ -18,6 +18,7 @@ import { provedorAtivo, provedorMaquininha } from "./pagamentos/index.js";
 import { configPagamentos } from "./pagamentos/config.js";
 import {
   FORMAS_PAGAMENTO,
+  FORMA_LICENCIADO,
   FORMAS_SHOWROOM,
   TAXAS_CARTAO_PADRAO,
 } from "../utils/formasPagamento.js";
@@ -206,6 +207,30 @@ const validarFormaPagamento = (forma, usuario, cliente, metodoEnvio) => {
   }
   if (config.online && !provedorAtivo()) {
     throw erroHttp(400, "Pagamentos online estão desabilitados no momento.");
+  }
+};
+
+// Itens licenciados: só vão com outros licenciados (nunca misturados no mesmo
+// carrinho/pedido). Devolve true quando o pedido é de licenciados.
+export const licenciadosDoCarrinho = async (itensEntrada, transaction) => {
+  const ids = [...new Set((Array.isArray(itensEntrada) ? itensEntrada : []).map((i) => i?.produtoId).filter(Boolean))];
+  if (!ids.length) return false;
+  const produtos = await Produto.findAll({ where: { id: ids }, attributes: ["id", "licenciado"], transaction });
+  const licenciados = produtos.filter((p) => p.licenciado).length;
+  if (licenciados && licenciados < produtos.length) {
+    throw erroHttp(400, "Itens licenciados não podem ser comprados junto com outros itens. Faça um pedido só com os itens licenciados.");
+  }
+  return licenciados > 0;
+};
+
+// Pedido de licenciados paga só "combinando com o comercial"; os demais não
+// podem usar essa forma.
+export const garantirFormaLicenciado = (licenciado, formaPagamento) => {
+  if (licenciado && formaPagamento !== FORMA_LICENCIADO) {
+    throw erroHttp(400, "Itens licenciados: o pagamento é só combinando com o comercial (não dá para pagar pelo site).");
+  }
+  if (!licenciado && formaPagamento === FORMA_LICENCIADO) {
+    throw erroHttp(400, "Essa forma de pagamento é só para pedidos de itens licenciados.");
   }
 };
 
@@ -436,6 +461,8 @@ export const criarPedido = async (corpo, usuario, tipo = "PEDIDO", { reabrirId =
   const showroom = ehShowroom(usuario);
   const { dados: cliente, cliente: cadastroCliente } = await dadosCliente(corpo, usuario);
   validarFormaPagamento(formaPagamento, usuario, cadastroCliente, corpo.metodoEnvio);
+  const licenciado = await licenciadosDoCarrinho(corpo.itens);
+  garantirFormaLicenciado(licenciado, formaPagamento);
   if (showroom && tipo !== "PEDIDO") throw erroHttp(403, "O showroom só tira pedidos.");
   if (formaPagamento === "MESCLA" && !interno) {
     for (const linha of corpo.composicaoPagamento || []) {
@@ -570,6 +597,7 @@ export const criarPedido = async (corpo, usuario, tipo = "PEDIDO", { reabrirId =
         composicaoPagamento: formaPagamento === "MESCLA" ? composicao : null,
         boletoConfig: formaPagamento === "BOLETO" ? lerBoletoConfig(corpo.boleto) : null,
         orcamentoOrigemId: interno ? corpo.orcamentoOrigemId || null : null,
+        licenciado,
     };
     let pedido;
     if (reaberto) {
